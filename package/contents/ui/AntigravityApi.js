@@ -20,8 +20,9 @@
 // Antigravity pools quota per *group* (Gemini vs. Claude+GPT), not per
 // model, and each group has its own 5h/weekly pair. There is no severity
 // field, so colors fall back to the configurable warning/critical
-// thresholds. To fit the widget's single session/week pair, the more-used
-// bucket of each window kind becomes session/week and the other group's
+// thresholds. To fit the widget's single session/week pair, Gemini Models
+// buckets are preferred for session/week (falling back to any Gemini bucket,
+// then the most-used bucket if Gemini is absent) and the other groups'
 // buckets land in extraLimits (labelled with their group name) so nothing
 // is lost — just deprioritized in the compact view.
 
@@ -115,6 +116,7 @@ function parseUsage(jsonText) {
             var win = (b.window || "").toString();
             var entry = {
                 group: groupName,
+                bucketId: (b.bucketId || "").toString(),
                 window: win,
                 label: windowLabel(win, b.displayName || ""),
                 percent: pct,
@@ -149,8 +151,9 @@ function parseUsage(jsonText) {
         return result;
     }
 
-    // Pick the most-used bucket per window kind for session/week; the rest
-    // (the other group's bucket of that kind) goes to extraLimits.
+    // Prefer Gemini Models buckets for the primary session/week pair shown in
+    // the compact widget; fall back to any Gemini bucket, then to the most-used
+    // bucket if Gemini data isn't present. Other buckets go to extraLimits.
     function worstOf(list) {
         var best = null;
         for (var k = 0; k < list.length; k++) {
@@ -159,10 +162,27 @@ function parseUsage(jsonText) {
         return best;
     }
 
+    function pickPreferred(list) {
+        var primaryGemini = list.filter(function (e) {
+            return e.group.toLowerCase() === "gemini models"
+                || e.bucketId === "gemini-5h"
+                || e.bucketId === "gemini-weekly";
+        });
+        if (primaryGemini.length > 0) return worstOf(primaryGemini);
+
+        var anyGemini = list.filter(function (e) {
+            return e.group.toLowerCase().indexOf("gemini") !== -1
+                || e.bucketId.toLowerCase().indexOf("gemini") === 0;
+        });
+        if (anyGemini.length > 0) return worstOf(anyGemini);
+
+        return worstOf(list);
+    }
+
     var fiveHour = entries.filter(function (e) { return e.window === "5h"; });
     var weekly = entries.filter(function (e) { return e.window === "weekly"; });
-    var sessionPick = worstOf(fiveHour);
-    var weekPick = worstOf(weekly);
+    var sessionPick = pickPreferred(fiveHour);
+    var weekPick = pickPreferred(weekly);
 
     entries.forEach(function (e) {
         if (e === sessionPick || e === weekPick) return;
